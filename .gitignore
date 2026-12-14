@@ -1,0 +1,10 @@
+﻿node_modules/
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/my-release-key.jks
+android/app/google-services.json
+*.log
+.DS_Store
+android/.idea/

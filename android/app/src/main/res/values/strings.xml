@@ -1,0 +1,8 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">wmh</string>
+    <string name="title_activity_main">wmh</string>
+    <string name="package_name">com.mwh.app</string>
+    <string name="custom_url_scheme">com.mwh.app</string>
+    <string name="widget_description">Виджет для быстрого учёта рабочих часов</string>
+</resources>
