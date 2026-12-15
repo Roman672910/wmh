@@ -1,10 +1,12 @@
 // --- ИМПОРТЫ ---
-// 🔧 ИСПРАВЛЕНО: добавлен импорт getWorkdayStr для логики «рабочего дня»
 import { getShiftByTime, getWorkdayStr } from './shift-logic.mjs';
 import { pushWidgetData, consumeWidgetCommands } from './widget-bridge.mjs';
-
-// --- ПЛАГИНЫ ---
-const BackgroundGeolocation = window.Capacitor ? window.Capacitor.Plugins.BackgroundGeolocation : null;
+import {
+    requestNotificationPermission,
+    scheduleNoteNotification,
+    cancelNoteNotification,
+    syncAllNoteNotifications
+} from './notifications-bridge.mjs';
 
 // --- ПЕРЕМЕННЫЕ ---
 let currentDate = new Date();
@@ -19,29 +21,70 @@ let settings = {
     dayBgColor: '#4caf50',
     nightTextColor: '#9c27b0',
     nightBgColor: '#9c27b0',
-    workLat: null,
-    workLon: null,
-    workAddress: null,
-    addressHistory: [],
-    notifyRadius: 250,
     widgetOpacity: 80,
-    remind1: '14:00',
-    remind2: '02:00'
+    remindTime: '09:00'
 };
 
 let workData = {};
 let notes = {};
-let map = null;
-let marker = null;
-let tempLat = null;
-let tempLon = null;
+let notesIcons = {}; // 🔧 ДОБАВЛЕНО: { 'YYYY-MM-DD': '🎂' }
+
+// 🔧 ДОБАВЛЕНО: список иконок (15 штук)
+const NOTE_ICONS = ['📝', '🎉', '🎂', '🤝', '💼', '🏖️', '🏥', '📚', '🎊', '❗', '💰', '🏋️', '🏠', '⏰', '📞'];
+const DEFAULT_NOTE_ICON = '📝';
 
 let touchStartX = 0;
 let touchStartY = 0;
 let touchEndX = 0;
 let touchEndY = 0;
 
-let isAtWork = false;
+// --- ОЧИСТКА СТАРЫХ ЗАМЕТОК ---
+function cleanupOldNotes() {
+    const todayStr = formatDate(new Date());
+    let changed = false;
+
+    for (const dateStr in notes) {
+        if (dateStr < todayStr) {
+            delete notes[dateStr];
+            delete notesIcons[dateStr];
+            changed = true;
+            cancelNoteNotification(dateStr);
+        }
+    }
+
+    if (changed) {
+        localStorage.setItem('mwh_notes', JSON.stringify(notes));
+        localStorage.setItem('mwh_notes_icons', JSON.stringify(notesIcons));
+    }
+
+    return changed;
+}
+
+// --- ОБРАБОТКА ОТКРЫТИЯ ЗАМЕТКИ ИЗ ВИДЖЕТА ---
+async function checkPendingNoteIntent() {
+    const plugin = window.Capacitor && window.Capacitor.Plugins
+        ? window.Capacitor.Plugins.NoteIntentPlugin
+        : null;
+    if (!plugin) return;
+
+    try {
+        const res = await plugin.getPendingNoteDate();
+        const dateStr = res && res.date ? res.date : '';
+        if (!dateStr) return;
+
+        const [y, m, d] = dateStr.split('-').map(Number);
+        if (y && m) {
+            currentDate = new Date(y, m - 1, 1);
+            renderCalendar();
+        }
+
+        if (notes[dateStr]) {
+            openNoteView(dateStr);
+        }
+    } catch (e) {
+        console.warn('checkPendingNoteIntent error:', e);
+    }
+}
 
 // --- ИНИЦИАЛИЗАЦИЯ ---
 async function init() {
@@ -53,10 +96,13 @@ async function init() {
     const savedNotes = localStorage.getItem('mwh_notes');
     if (savedNotes) notes = JSON.parse(savedNotes);
 
+    const savedIcons = localStorage.getItem('mwh_notes_icons');
+    if (savedIcons) notesIcons = JSON.parse(savedIcons);
+
+    cleanupOldNotes();
+
     applyTheme(settings.theme);
     applyColors();
-    updateGeoStatus();
-    renderAddressHistory();
 
     const savedData = localStorage.getItem('mwh_data');
     if (savedData) workData = JSON.parse(savedData);
@@ -64,7 +110,6 @@ async function init() {
     await syncWorkDataFromWidget();
     renderCalendar();
     pushToWidget();
-    scheduleReminders();
 
     // Обработчики
     document.getElementById('btn-prev').addEventListener('click', () => changeMonth(-1));
@@ -90,31 +135,16 @@ async function init() {
     document.getElementById('btn-settings-save').addEventListener('click', saveSettings);
     document.getElementById('btn-clear-all').addEventListener('click', clearAllData);
 
-    document.getElementById('btn-set-geo').addEventListener('click', openMapModal);
-    document.getElementById('btn-close-map').addEventListener('click', closeMapModal);
-    document.getElementById('btn-map-cancel').addEventListener('click', closeMapModal);
-    document.getElementById('btn-map-save').addEventListener('click', saveMapLocation);
-    document.getElementById('btn-map-search').addEventListener('click', searchAddress);
-
-    document.getElementById('btn-request-permissions').addEventListener('click', checkAndRequestPermissions);
-    document.getElementById('btn-close-permissions').addEventListener('click', () => {
-        document.getElementById('permissions-modal').classList.add('hidden');
-    });
-
-    // Кнопка проверки расстояния
-    const btnCheckDistance = document.getElementById('btn-check-distance');
-    if (btnCheckDistance) {
-        btnCheckDistance.addEventListener('click', checkDistanceToWork);
-    }
-
-    // Заметки
     document.getElementById('btn-note-view-edit').addEventListener('click', () => openNoteEdit(noteDateStr));
     document.getElementById('btn-note-view-close').addEventListener('click', closeNoteView);
     document.getElementById('btn-note-edit-save').addEventListener('click', saveNote);
     document.getElementById('btn-note-edit-delete').addEventListener('click', deleteNote);
-    document.getElementById('btn-note-edit-cancel').addEventListener('click', closeNoteEdit);
+    document.getElementById('btn-note-edit-cancel-top').addEventListener('click', closeNoteEdit);
 
-    // Свайп
+    // 🔧 ДОБАВЛЕНО: пикер иконок
+    document.getElementById('btn-note-icon-picker').addEventListener('click', toggleIconPicker);
+    buildIconPicker();
+
     const calendarGrid = document.getElementById('calendar-grid');
     calendarGrid.addEventListener('touchstart', (e) => {
         touchStartX = e.changedTouches[0].screenX;
@@ -127,65 +157,60 @@ async function init() {
         handleSwipe();
     }, { passive: true });
 
-    setupGeofencing();
+    const permGranted = await requestNotificationPermission();
+    if (!permGranted) {
+        console.warn('Уведомления не разрешены. Можно запросить в Настройках.');
+    }
+
+    await syncAllNoteNotifications(notes, notesIcons, settings.remindTime);
+
+    await checkPendingNoteIntent();
+
     processWidgetCommands();
     setInterval(processWidgetCommands, 3000);
     setInterval(pushToWidget, 30000);
+    setInterval(checkPendingNoteIntent, 3000);
 }
 
-// --- ПРОВЕРКА РАССТОЯНИЯ ---
-async function checkDistanceToWork() {
-    if (!settings.workLat || !settings.workLon) {
-        alert('Сначала выберите рабочую точку');
-        return;
-    }
-
-    const GeofencePlugin = window.Capacitor && window.Capacitor.Plugins
-        ? window.Capacitor.Plugins.GeofencePlugin
-        : null;
-
-    if (!GeofencePlugin) {
-        alert('GeofencePlugin недоступен (браузер?)');
-        return;
-    }
-
-    try {
-        const res = await GeofencePlugin.getDistanceToWork({
-            lat: settings.workLat,
-            lon: settings.workLon
+// --- ПИКЕР ИКОНОК ---
+function buildIconPicker() {
+    const row = document.getElementById('note-icon-row');
+    if (!row) return;
+    row.innerHTML = '';
+    NOTE_ICONS.forEach(icon => {
+        const btn = document.createElement('button');
+        btn.className = 'note-icon-choice';
+        btn.textContent = icon;
+        btn.addEventListener('click', () => {
+            if (!noteDateStr) return;
+            notesIcons[noteDateStr] = icon;
+            localStorage.setItem('mwh_notes_icons', JSON.stringify(notesIcons));
+            updateIconPickerSelection();
+            renderCalendar();
+            pushToWidget();
         });
-        const distance = Math.round(res.distance);
-        alert(`Расстояние до работы: ${distance} м\n(ваши координаты: ${res.lat.toFixed(4)}, ${res.lon.toFixed(4)})`);
-    } catch (e) {
-        alert('Ошибка: ' + (e.message || e));
+        row.appendChild(btn);
+    });
+}
+
+function toggleIconPicker() {
+    const row = document.getElementById('note-icon-row');
+    if (!row) return;
+    if (row.style.display === 'none') {
+        row.style.display = 'flex';
+        updateIconPickerSelection();
+    } else {
+        row.style.display = 'none';
     }
 }
 
-// --- НАПОМИНАНИЯ ---
-async function scheduleReminders() {
-    const GeofencePlugin = window.Capacitor && window.Capacitor.Plugins
-        ? window.Capacitor.Plugins.GeofencePlugin
-        : null;
-
-    if (!GeofencePlugin) {
-        console.warn('GeofencePlugin недоступен (браузер)');
-        return;
-    }
-
-    try {
-        const [h1, m1] = (settings.remind1 || '14:00').split(':').map(Number);
-        const [h2, m2] = (settings.remind2 || '02:00').split(':').map(Number);
-
-        await GeofencePlugin.scheduleReminders({
-            hour1: h1 || 14,
-            min1: m1 || 0,
-            hour2: h2 || 2,
-            min2: m2 || 0
-        });
-        console.log('Напоминания запланированы:', settings.remind1, settings.remind2);
-    } catch (e) {
-        console.error('Ошибка планирования напоминаний:', e);
-    }
+function updateIconPickerSelection() {
+    const row = document.getElementById('note-icon-row');
+    if (!row) return;
+    const currentIcon = (noteDateStr && notesIcons[noteDateStr]) ? notesIcons[noteDateStr] : DEFAULT_NOTE_ICON;
+    Array.from(row.children).forEach(btn => {
+        btn.classList.toggle('selected', btn.textContent === currentIcon);
+    });
 }
 
 // --- СИНХРОНИЗАЦИЯ ИЗ ВИДЖЕТА ---
@@ -200,17 +225,7 @@ async function syncWorkDataFromWidget() {
         if (!raw) return;
 
         const json = JSON.parse(raw);
-
-        // 🔧 ИСПРАВЛЕНО: было todayStr = formatDate(new Date()) — календарная дата.
-        // Теперь getWorkdayStr() — «рабочий день» (до 09:00 = вчера).
-        // Это нужно, чтобы синхронизация из виджета в 00:30 применялась к вчерашнему дню,
-        // а не к новой календарной дате.
         const workdayStr = getWorkdayStr();
-
-        // 🔧 ИСПРАВЛЕНО: сравниваем json.date с рабочим днём.
-        // Плюс — если в payload есть timestamp, проверяем, что он попадает
-        // в тот же рабочий день (защита от устаревших данных, если приложение
-        // не открывалось несколько дней).
         if (json.date !== workdayStr) return;
 
         if (json.timestamp) {
@@ -246,35 +261,16 @@ async function syncWorkDataFromWidget() {
 
 // --- ОТПРАВКА ДАННЫХ ВИДЖЕТУ ---
 function pushToWidget() {
+    if (cleanupOldNotes()) {
+        renderCalendar();
+    }
+
     pushWidgetData({
         workData,
         settings,
-        isAtWork,
-        currentAddress: settings.workAddress
+        notes,
+        notesIcons
     });
-
-    if (settings.workLat && settings.workLon && navigator.geolocation) {
-        navigator.geolocation.getCurrentPosition(
-            (position) => {
-                const distance = getDistanceFromLatLonInM(
-                    settings.workLat, settings.workLon,
-                    position.coords.latitude, position.coords.longitude
-                );
-                const nowAtWork = distance < settings.notifyRadius;
-                if (nowAtWork !== isAtWork) {
-                    isAtWork = nowAtWork;
-                    pushWidgetData({
-                        workData,
-                        settings,
-                        isAtWork,
-                        currentAddress: settings.workAddress
-                    });
-                }
-            },
-            () => {},
-            { enableHighAccuracy: false, maximumAge: 60000 }
-        );
-    }
 }
 
 // --- ОБРАБОТКА КОМАНД ОТ ВИДЖЕТА ---
@@ -282,10 +278,6 @@ async function processWidgetCommands() {
     const commands = await consumeWidgetCommands();
     if (!commands || commands.length === 0) return;
 
-    // 🔧 ИСПРАВЛЕНО: было todayStr = formatDate(new Date()) — календарная дата.
-    // Теперь getWorkdayStr() — «рабочий день» (до 09:00 = вчера).
-    // Это ключевой кейс: в 00:30 команда +12 от виджета должна уйти
-    // на вчерашний рабочий день (продолжение ночной смены), а не на новую дату.
     const todayStr = getWorkdayStr();
 
     for (const cmd of commands) {
@@ -309,7 +301,9 @@ function openNoteView(dateStr) {
     if (!note) return;
 
     noteDateStr = dateStr;
-    document.getElementById('note-view-date').textContent = `Заметка на ${formatDateDisplay(dateStr)}`;
+    const icon = notesIcons[dateStr] || DEFAULT_NOTE_ICON;
+    document.getElementById('note-view-icon').textContent = icon;
+    document.getElementById('note-view-date').textContent = formatDateDisplay(dateStr);
     document.getElementById('note-view-text').textContent = note;
     document.getElementById('note-view-modal').classList.remove('hidden');
 }
@@ -322,10 +316,15 @@ function closeNoteView() {
 function openNoteEdit(dateStr) {
     if (!dateStr) return;
     noteDateStr = dateStr;
-    document.getElementById('note-edit-date').textContent = `Заметка на ${formatDateDisplay(dateStr)}`;
+    const icon = notesIcons[dateStr] || DEFAULT_NOTE_ICON;
+    document.getElementById('btn-note-icon-picker').textContent = icon;
+    document.getElementById('note-edit-date').textContent = formatDateDisplay(dateStr);
     document.getElementById('note-edit-text').value = notes[dateStr] || '';
     document.getElementById('note-view-modal').classList.add('hidden');
     document.getElementById('note-edit-modal').classList.remove('hidden');
+    // Сбрасываем пикер
+    const row = document.getElementById('note-icon-row');
+    if (row) row.style.display = 'none';
 }
 
 function closeNoteEdit() {
@@ -339,21 +338,31 @@ function saveNote() {
 
     if (text) {
         notes[noteDateStr] = text;
+        if (!notesIcons[noteDateStr]) notesIcons[noteDateStr] = DEFAULT_NOTE_ICON;
+        scheduleNoteNotification(noteDateStr, text, settings.remindTime, notesIcons[noteDateStr]);
     } else {
         delete notes[noteDateStr];
+        delete notesIcons[noteDateStr];
+        cancelNoteNotification(noteDateStr);
     }
 
     localStorage.setItem('mwh_notes', JSON.stringify(notes));
+    localStorage.setItem('mwh_notes_icons', JSON.stringify(notesIcons));
     closeNoteEdit();
     renderCalendar();
+    pushToWidget();
 }
 
 function deleteNote() {
     if (!noteDateStr) return;
     delete notes[noteDateStr];
+    delete notesIcons[noteDateStr];
+    cancelNoteNotification(noteDateStr);
     localStorage.setItem('mwh_notes', JSON.stringify(notes));
+    localStorage.setItem('mwh_notes_icons', JSON.stringify(notesIcons));
     closeNoteEdit();
     renderCalendar();
+    pushToWidget();
 }
 
 function formatDateDisplay(dateStr) {
@@ -385,108 +394,6 @@ function handleSwipe() {
     if (Math.abs(xDiff) > Math.abs(yDiff) && Math.abs(xDiff) > swipeThreshold) {
         if (xDiff > 0) changeMonth(-1);
         else changeMonth(1);
-    }
-}
-
-// --- ИСТОРИЯ АДРЕСОВ ---
-function renderAddressHistory() {
-    const container = document.getElementById('address-history');
-    const list = document.getElementById('history-list');
-
-    if (!settings.addressHistory || settings.addressHistory.length === 0) {
-        container.style.display = 'none';
-        return;
-    }
-
-    container.style.display = 'block';
-    list.innerHTML = '';
-
-    settings.addressHistory.forEach(addr => {
-        const btn = document.createElement('button');
-        btn.className = 'btn-cancel';
-        btn.style.cssText = 'text-align: left; font-size: 0.75rem; padding: 8px; width: 100%; text-overflow: ellipsis; overflow: hidden; white-space: nowrap;';
-        btn.textContent = addr;
-        btn.title = addr;
-
-        btn.addEventListener('click', async () => {
-            const coords = await getCoordsFromAddress(addr);
-            if (coords) {
-                settings.workLat = coords.lat;
-                settings.workLon = coords.lon;
-                settings.workAddress = addr;
-                localStorage.setItem('mwh_settings', JSON.stringify(settings));
-                updateGeoStatus();
-                setupGeofencing();
-                alert('Точка восстановлена из истории!');
-            } else {
-                alert('Не удалось найти координаты.');
-            }
-        });
-
-        list.appendChild(btn);
-    });
-}
-
-async function getCoordsFromAddress(address) {
-    try {
-        const response = await fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(address)}&limit=1`, {
-            headers: { 'User-Agent': 'WorkHoursTracker/1.0' }
-        });
-        const data = await response.json();
-        if (data && data.length > 0) return { lat: parseFloat(data[0].lat), lon: parseFloat(data[0].lon) };
-    } catch (e) { console.error(e); }
-    return null;
-}
-
-// --- ГЕОЗОНЫ ---
-async function setupGeofencing() {
-    if (!settings.workLat || !settings.workLon) return;
-
-    const GeofencePlugin = window.Capacitor && window.Capacitor.Plugins
-        ? window.Capacitor.Plugins.GeofencePlugin
-        : null;
-
-    if (!GeofencePlugin) {
-        console.warn('GeofencePlugin недоступен');
-        return;
-    }
-
-    try {
-        await GeofencePlugin.removeAll();
-        await GeofencePlugin.register({
-            lat: settings.workLat,
-            lon: settings.workLon,
-            radius: settings.notifyRadius
-        });
-        console.log('Геофенс зарегистрирован');
-    } catch (e) {
-        console.error('Ошибка регистрации геофенса:', e);
-    }
-}
-
-// --- РАЗРЕШЕНИЯ ---
-async function checkAndRequestPermissions() {
-    if (!window.Capacitor) {
-        alert("Это работает только в собранном APK-приложении.");
-        return;
-    }
-
-    let allGranted = true;
-
-    if (BackgroundGeolocation) {
-        try {
-            await BackgroundGeolocation.setupGeofencing({
-                notifyOnEntry: true,
-                notifyOnExit: true,
-                backgroundLocation: true
-            });
-        } catch (e) {
-            allGranted = false;
-        }
-    }
-
-    if (allGranted) {
-        document.getElementById('permissions-modal').classList.remove('hidden');
     }
 }
 
@@ -599,6 +506,22 @@ function renderCalendar() {
         if (notes[dateStr]) {
             const noteIcon = document.createElement('div');
             noteIcon.className = 'note-icon';
+            // 🔧 ИСПРАВЛЕНО: эмодзи вместо SVG-блокнота
+            noteIcon.textContent = notesIcons[dateStr] || DEFAULT_NOTE_ICON;
+            noteIcon.style.background = 'none';
+            noteIcon.style.webkitMaskImage = 'none';
+            noteIcon.style.maskImage = 'none';
+            noteIcon.style.fontSize = '11px';
+            noteIcon.style.lineHeight = '1';
+            noteIcon.style.display = 'flex';
+            noteIcon.style.alignItems = 'center';
+            noteIcon.style.justifyContent = 'center';
+            noteIcon.style.width = 'auto';
+            noteIcon.style.height = 'auto';
+            noteIcon.style.padding = '2px';
+            if (dateStr === todayStr) {
+                noteIcon.classList.add('pulse-note');
+            }
             cell.appendChild(noteIcon);
         }
 
@@ -615,7 +538,7 @@ function renderCalendar() {
         if (dateStr === todayStr) {
             const todayData = workData[todayStr] || { day: 0, night: 0 };
             const noHoursToday = (todayData.day || 0) === 0 && (todayData.night || 0) === 0;
-            if (notes[todayStr] || noHoursToday) {
+            if (noHoursToday) {
                 cell.classList.add('pulse');
             }
         }
@@ -690,7 +613,7 @@ function formatDate(date) {
 }
 
 function formatMoney(amount) {
-    return new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'RUB', maximumFractionDigits: 0, minimumFractionDigits: 0 }).format(amount);
+    return new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'RUB', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(amount);
 }
 
 function changeMonth(delta) {
@@ -731,16 +654,9 @@ function openSettings() {
     document.getElementById('color-night-text').value = settings.nightTextColor;
     document.getElementById('color-night-bg').value = settings.nightBgColor;
 
-    const radiusRadio = document.querySelector(`input[name="radius"][value="${settings.notifyRadius}"]`);
-    if (radiusRadio) radiusRadio.checked = true;
+    const remindEl = document.getElementById('remind-time');
+    if (remindEl) remindEl.value = settings.remindTime || '09:00';
 
-    const remind1 = document.getElementById('remind1-time');
-    if (remind1) remind1.value = settings.remind1 || '14:00';
-    const remind2 = document.getElementById('remind2-time');
-    if (remind2) remind2.value = settings.remind2 || '02:00';
-
-    updateGeoStatus();
-    renderAddressHistory();
     document.getElementById('settings-modal').classList.remove('hidden');
 }
 
@@ -748,22 +664,17 @@ function closeSettings() {
     document.getElementById('settings-modal').classList.add('hidden');
 }
 
-function saveSettings() {
-    settings.dayRate = parseInt(document.getElementById('rate-day').value) || 300;
-    settings.nightRate = parseInt(document.getElementById('rate-night').value) || 360;
+async function saveSettings() {
+    settings.dayRate = parseFloat(String(document.getElementById('rate-day').value).replace(',', '.')) || 300;
+    settings.nightRate = parseFloat(String(document.getElementById('rate-night').value).replace(',', '.')) || 360;
     settings.theme = document.getElementById('theme-select').value;
     settings.dayTextColor = document.getElementById('color-day-text').value;
     settings.dayBgColor = document.getElementById('color-day-bg').value;
     settings.nightTextColor = document.getElementById('color-night-text').value;
     settings.nightBgColor = document.getElementById('color-night-bg').value;
 
-    const selectedRadius = document.querySelector('input[name="radius"]:checked');
-    if (selectedRadius) settings.notifyRadius = parseInt(selectedRadius.value);
-
-    const remind1 = document.getElementById('remind1-time');
-    if (remind1) settings.remind1 = remind1.value || '14:00';
-    const remind2 = document.getElementById('remind2-time');
-    if (remind2) settings.remind2 = remind2.value || '02:00';
+    const remindEl = document.getElementById('remind-time');
+    if (remindEl) settings.remindTime = remindEl.value || '09:00';
 
     localStorage.setItem('mwh_settings', JSON.stringify(settings));
     applyTheme(settings.theme);
@@ -771,115 +682,25 @@ function saveSettings() {
     closeSettings();
     renderCalendar();
     pushToWidget();
-    scheduleReminders();
 
-    if (settings.workLat && settings.workLon) setupGeofencing();
+    await syncAllNoteNotifications(notes, notesIcons, settings.remindTime);
 }
 
 function clearAllData() {
     if (confirm("Удалить ВСЕ данные за все месяцы?")) {
+        for (const dateStr in notes) {
+            cancelNoteNotification(dateStr);
+        }
         workData = {};
+        notes = {};
+        notesIcons = {};
         localStorage.removeItem('mwh_data');
+        localStorage.removeItem('mwh_notes');
+        localStorage.removeItem('mwh_notes_icons');
         closeSettings();
         renderCalendar();
         pushToWidget();
     }
-}
-
-// --- КАРТА ---
-function openMapModal() {
-    document.getElementById('map-modal').classList.remove('hidden');
-    document.getElementById('map-search-input').value = '';
-
-    if (!map) {
-        map = L.map('map-container').setView([55.7558, 37.6173], 10);
-        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '© OpenStreetMap contributors' }).addTo(map);
-        map.on('click', function(e) { setTempMarker(e.latlng.lat, e.latlng.lng); });
-    }
-
-    if (settings.workLat && settings.workLon) {
-        setTempMarker(settings.workLat, settings.workLon);
-        map.setView([settings.workLat, settings.workLon], 15);
-    } else {
-        tempLat = null; tempLon = null;
-        if (marker) { map.removeLayer(marker); marker = null; }
-    }
-    setTimeout(() => map.invalidateSize(), 100);
-}
-
-function closeMapModal() { document.getElementById('map-modal').classList.add('hidden'); }
-
-function setTempMarker(lat, lon) {
-    tempLat = lat; tempLon = lon;
-    if (marker) marker.setLatLng([lat, lon]);
-    else {
-        marker = L.marker([lat, lon], { draggable: true }).addTo(map);
-        marker.on('dragend', function() { const pos = marker.getLatLng(); tempLat = pos.lat; tempLon = pos.lng; });
-    }
-    map.setView([lat, lon], 15);
-}
-
-async function searchAddress() {
-    const query = document.getElementById('map-search-input').value.trim();
-    if (!query) return;
-    try {
-        const response = await fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(query)}&limit=1`, { headers: { 'User-Agent': 'WorkHoursTracker/1.0' } });
-        const data = await response.json();
-        if (data && data.length > 0) setTempMarker(parseFloat(data[0].lat), parseFloat(data[0].lon));
-        else alert('Адрес не найден.');
-    } catch (error) { alert('Ошибка поиска адреса.'); }
-}
-
-async function getAddressFromCoords(lat, lon) {
-    try {
-        const response = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lon}&zoom=18&addressdetails=1`, { headers: { 'User-Agent': 'WorkHoursTracker/1.0' } });
-        const data = await response.json();
-        return data.display_name || null;
-    } catch (error) { return null; }
-}
-
-async function saveMapLocation() {
-    if (tempLat === null || tempLon === null) { alert('Выберите точку на карте.'); return; }
-    settings.workLat = tempLat; settings.workLon = tempLon;
-    const statusEl = document.getElementById('geo-status');
-    statusEl.textContent = "Определяем адрес...";
-    const address = await getAddressFromCoords(tempLat, tempLon);
-    settings.workAddress = address || "Адрес не найден";
-    if (address && !settings.addressHistory.includes(address)) {
-        settings.addressHistory.unshift(address);
-        if (settings.addressHistory.length > 5) settings.addressHistory.pop();
-    }
-    localStorage.setItem('mwh_settings', JSON.stringify(settings));
-    updateGeoStatus();
-    renderAddressHistory();
-    closeMapModal();
-    setupGeofencing();
-    pushToWidget();
-}
-
-function updateGeoStatus() {
-    const statusEl = document.getElementById('geo-status');
-    if (settings.workLat && settings.workLon) {
-        const displayText = settings.workAddress ? settings.workAddress : `Широта: ${settings.workLat.toFixed(4)}, Долгота: ${settings.workLon.toFixed(4)}`;
-        statusEl.textContent = displayText;
-        statusEl.style.color = "var(--accent-color)";
-    } else {
-        statusEl.textContent = "Точка не установлена";
-        statusEl.style.color = "var(--text-muted)";
-    }
-}
-
-// --- ФУНКЦИЯ РАССТОЯНИЯ ---
-function getDistanceFromLatLonInM(lat1, lon1, lat2, lon2) {
-    const R = 6371;
-    const dLat = (lat2 - lat1) * (Math.PI / 180);
-    const dLon = (lon2 - lon1) * (Math.PI / 180);
-    const a =
-        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-        Math.cos(lat1 * (Math.PI / 180)) * Math.cos(lat2 * (Math.PI / 180)) *
-        Math.sin(dLon / 2) * Math.sin(dLon / 2);
-    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-    return R * c * 1000;
 }
 
 document.addEventListener('DOMContentLoaded', init);

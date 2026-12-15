@@ -6,8 +6,6 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>Учёт рабочих часов</title>
     <link rel="stylesheet" href="style.css">
-    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 </head>
 
 <body>
@@ -95,33 +93,40 @@
 
     <!-- Модальное окно ПРОСМОТРА заметки -->
     <div class="modal-overlay hidden" id="note-view-modal">
-        <div class="modal-content noize-bg" style="text-align: center;">
-            <div class="modal-icon">📝</div>
-            <h2 id="note-view-date">Заметка на 14.12</h2>
-            <p id="note-view-text"
-                style="color: var(--text-main); margin-bottom: 20px; font-size: 0.95rem; white-space: pre-wrap; text-align: left;">
-            </p>
-            <div class="modal-actions-col">
-                <button class="btn-save" id="btn-note-view-edit">Редактировать</button>
-                <button class="btn-cancel" id="btn-note-view-close">Закрыть</button>
+        <div class="modal-content noize-bg note-modal">
+            <div class="note-header">
+                <div class="note-header-left">
+                    <span class="note-header-icon" id="note-view-icon">📝</span>
+                    <span class="note-header-date" id="note-view-date">14.12</span>
+                </div>
+                <button class="note-close-btn" id="btn-note-view-close" title="Закрыть">×</button>
+            </div>
+            <div class="note-body-box">
+                <p id="note-view-text" class="note-body-text"></p>
+            </div>
+            <div class="note-actions-row">
+                <button class="btn-icon-action btn-edit-icon" id="btn-note-view-edit" title="Редактировать"></button>
             </div>
         </div>
     </div>
 
     <!-- Модальное окно РЕДАКТОРА заметки -->
     <div class="modal-overlay hidden" id="note-edit-modal">
-        <div class="modal-content noize-bg">
-            <div class="modal-icon">✏️</div>
-            <h2 id="note-edit-date">Заметка на 14.12</h2>
-            <div class="input-group">
-                <label>Текст заметки</label>
-                <textarea id="note-edit-text" rows="4" placeholder="Введите заметку..."
-                    style="width: 100%; padding: 10px; background-color: var(--bg-input); border: 1px solid var(--border-input); border-radius: 6px; color: var(--text-main); font-size: 1rem; resize: vertical; font-family: inherit;"></textarea>
+        <div class="modal-content noize-bg note-modal">
+            <div class="note-header">
+                <div class="note-header-left">
+                    <button class="note-icon-picker-btn" id="btn-note-icon-picker" title="Выбрать иконку">✏️</button>
+                    <span class="note-header-date" id="note-edit-date">14.12</span>
+                </div>
+                <button class="note-close-btn" id="btn-note-edit-cancel-top" title="Закрыть">×</button>
             </div>
-            <div class="modal-actions">
-                <button class="btn-save" id="btn-note-edit-save" style="flex: 1;">Сохранить</button>
-                <button class="btn-clear" id="btn-note-edit-delete" style="flex: 1;">Удалить</button>
-                <button class="btn-cancel" id="btn-note-edit-cancel" style="flex: 1;">Отмена</button>
+            <div class="note-icon-row" id="note-icon-row" style="display: none;"></div>
+            <div class="input-group" style="margin-bottom: 0;">
+                <textarea id="note-edit-text" rows="4" placeholder="Введите заметку..." class="note-textarea"></textarea>
+            </div>
+            <div class="note-actions-row">
+                <button class="btn-icon-action btn-save-icon" id="btn-note-edit-save" title="Сохранить"></button>
+                <button class="btn-icon-action btn-clear-icon" id="btn-note-edit-delete" title="Удалить"></button>
             </div>
         </div>
     </div>
@@ -138,11 +143,11 @@
                     <h3>1. Ставка (₽/час)</h3>
                     <div class="input-group">
                         <label>Дневная ставка</label>
-                        <input type="number" id="rate-day" step="1" placeholder="300">
+                        <input type="number" id="rate-day" step="0.01" placeholder="300.00">
                     </div>
                     <div class="input-group">
                         <label>Ночная ставка</label>
-                        <input type="number" id="rate-night" step="1" placeholder="360">
+                        <input type="number" id="rate-night" step="0.01" placeholder="360.00">
                     </div>
                 </div>
 
@@ -155,9 +160,7 @@
                             <option value="light">Светлая</option>
                         </select>
                     </div>
-                    <label
-                        style="font-size: 0.8rem; color: var(--text-muted); margin-bottom: 5px; display: block;">Цвета
-                        календаря</label>
+                    <label style="font-size: 0.8rem; color: var(--text-muted); margin-bottom: 5px; display: block;">Цвета календаря</label>
                     <div class="color-grid">
                         <div class="color-picker-item">
                             <label>Текст Дня</label>
@@ -179,58 +182,15 @@
                 </div>
 
                 <div class="settings-section">
-                    <h3>3. Рабочая точка</h3>
-                    <p id="geo-status"
-                        style="font-size: 0.8rem; color: var(--text-muted); margin-bottom: 5px; line-height: 1.3;">Точка
-                        не установлена</p>
-
-                    <button class="btn-cancel" id="btn-request-permissions"
-                        style="width: 100%; margin-bottom: 5px; color: #ff9800; border-color: #ff9800;">
-                        Разрешить GPS
-                    </button>
-
-                    <button class="btn-save" id="btn-set-geo" style="width: 100%; margin-bottom: 10px;">Выбрать на
-                        карте</button>
-                    <button class="btn-cancel" id="btn-check-distance" style="width: 100%; margin-bottom: 5px;">
-                        Проверить расстояние до работы
-                    </button>
-
-                    <div id="address-history" style="display: none; margin-bottom: 10px;">
-                        <label
-                            style="font-size: 0.8rem; color: var(--text-muted); margin-bottom: 5px; display: block;">Недавние
-                            адреса:</label>
-                        <div id="history-list" style="display: flex; flex-direction: column; gap: 5px;"></div>
-                    </div>
-
-                    <!-- 🔧 ИСПРАВЛЕНО: было value="100" при подписи "250 м" — теперь value="250" -->
-                    <label
-                        style="font-size: 0.8rem; color: var(--text-muted); margin-bottom: 5px; display: block;">Радиус:</label>
-                    <div style="display: flex; gap: 10px; margin-bottom: 10px;">
-                        <label style="display: flex; align-items: center; gap: 5px; font-size: 0.9rem;">
-                            <input type="radio" name="radius" value="250" checked> 250 м
-                        </label>
-                        <label style="display: flex; align-items: center; gap: 5px; font-size: 0.9rem;">
-                            <input type="radio" name="radius" value="500"> 500 м
-                        </label>
-                    </div>
-                    <!-- 🔧 КОНЕЦ ИСПРАВЛЕНИЯ -->
-                </div>
-
-                <!-- Блок: Напоминания -->
-                <div class="settings-section">
-                    <h3>4. Напоминания</h3>
+                    <h3>3. Уведомления</h3>
                     <div class="input-group">
-                        <label>Напоминание 1</label>
-                        <input type="time" id="remind1-time" value="14:00">
-                    </div>
-                    <div class="input-group">
-                        <label>Напоминание 2</label>
-                        <input type="time" id="remind2-time" value="02:00">
+                        <label>Время уведомления о заметках</label>
+                        <input type="time" id="remind-time" value="09:00">
                     </div>
                 </div>
 
                 <div class="settings-section">
-                    <h3>5. Очистка данных</h3>
+                    <h3>4. Очистка данных</h3>
                     <button class="btn-danger" id="btn-clear-all">Очистить все данные</button>
                 </div>
 
@@ -239,39 +199,6 @@
                     <button class="btn-save" id="btn-settings-save">Сохранить</button>
                 </div>
             </div>
-        </div>
-    </div>
-
-    <!-- Модальное окно карты -->
-    <div class="modal-overlay hidden" id="map-modal" style="z-index: 200;">
-        <div class="modal-content noize-bg"
-            style="max-width: 100%; height: 80vh; display: flex; flex-direction: column; padding: 10px;">
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
-                <h2 style="margin: 0; font-size: 1rem;">Выберите рабочую точку</h2>
-                <button class="icon-btn" id="btn-close-map" style="font-size: 1.5rem;">×</button>
-            </div>
-            <div style="display: flex; gap: 5px; margin-bottom: 10px;">
-                <input type="text" id="map-search-input" placeholder="Введите адрес..."
-                    style="flex: 1; padding: 8px; border-radius: 6px; border: 1px solid var(--border-input); background: var(--bg-input); color: var(--text-main);">
-                <button class="btn-save" id="btn-map-search" style="padding: 8px 12px; flex: 0;">Найти</button>
-            </div>
-            <div id="map-container" style="flex: 1; border-radius: 8px; overflow: hidden; min-height: 300px;"></div>
-            <div style="margin-top: 10px; display: flex; gap: 10px;">
-                <button class="btn-cancel" id="btn-map-cancel" style="flex: 1;">Отмена</button>
-                <button class="btn-save" id="btn-map-save" style="flex: 1;">Сохранить точку</button>
-            </div>
-        </div>
-    </div>
-
-    <!-- Модальное окно разрешений -->
-    <div class="modal-overlay hidden" id="permissions-modal" style="z-index: 300;">
-        <div class="modal-content noize-bg" style="text-align: center;">
-            <div style="font-size: 4rem; margin-bottom: 15px;">🛡️</div>
-            <h2>Разрешения в порядке</h2>
-            <p style="color: var(--text-muted); margin-bottom: 20px; font-size: 0.9rem;">
-                Все необходимые разрешения для GPS уже выданы. Приложение готово к работе!
-            </p>
-            <button class="btn-save" id="btn-close-permissions" style="width: 100%;">Отлично</button>
         </div>
     </div>
 

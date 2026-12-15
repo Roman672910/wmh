@@ -1,5 +1,4 @@
 // --- МОСТ ДЛЯ ПЕРЕДАЧИ ДАННЫХ ВИДЖЕТУ ---
-// 🔧 ИСПРАВЛЕНО: импортируем getWorkdayStr для расчёта «рабочего дня»
 import { getShiftByTime, getWorkdayStr } from './shift-logic.mjs';
 
 const WidgetBridge = (typeof window !== 'undefined' && window.Capacitor && window.Capacitor.Plugins)
@@ -24,7 +23,51 @@ async function ensureWidgetsRegistered() {
     }
 }
 
-export async function pushWidgetData({ workData, settings, isAtWork, currentAddress }) {
+// 🔧 ДОБАВЛЕНО: icon в каждой заметке (для виджета)
+function buildNotesPreview(notes, notesIcons) {
+    const result = [];
+    const todayStr = getWorkdayStr();
+
+    if (notes && notes[todayStr]) {
+        const day = parseInt(todayStr.slice(8, 10), 10);
+        result.push({
+            day,
+            isToday: true,
+            color: '#4caf50',
+            date: todayStr,
+            icon: (notesIcons && notesIcons[todayStr]) || '📝'
+        });
+    }
+
+    if (result.length < 3) {
+        const [ty, tm, td] = todayStr.split('-').map(Number);
+        const startDate = new Date(ty, tm - 1, td);
+        startDate.setDate(startDate.getDate() + 1);
+
+        for (let i = 0; i < 365 && result.length < 3; i++) {
+            const d = new Date(startDate);
+            d.setDate(d.getDate() + i);
+            const y = d.getFullYear();
+            const m = String(d.getMonth() + 1).padStart(2, '0');
+            const day = String(d.getDate()).padStart(2, '0');
+            const dateStr = `${y}-${m}-${day}`;
+
+            if (notes && notes[dateStr]) {
+                result.push({
+                    day: d.getDate(),
+                    isToday: false,
+                    color: '#888888',
+                    date: dateStr,
+                    icon: (notesIcons && notesIcons[dateStr]) || '📝'
+                });
+            }
+        }
+    }
+
+    return result;
+}
+
+export async function pushWidgetData({ workData, settings, notes, notesIcons }) {
     if (!WidgetBridge) {
         console.log('[WidgetBridge] Плагин недоступен (браузер).');
         return;
@@ -34,18 +77,13 @@ export async function pushWidgetData({ workData, settings, isAtWork, currentAddr
         await ensureWidgetsRegistered();
 
         const now = new Date();
-        // 🔧 ИСПРАВЛЕНО: было formatDate(now) — календарная дата.
-        // Теперь getWorkdayStr(now) — «рабочий день» (до 09:00 = вчера).
-        // Это нужно, чтобы виджет показывал часы именно за текущий рабочий день,
-        // а не за новую календарную дату после полуночи.
         const todayStr = getWorkdayStr(now);
-        const monthPrefix = todayStr.substring(0, 7); // "YYYY-MM"
+        const monthPrefix = todayStr.substring(0, 7);
 
         const today = workData[todayStr] || { day: 0, night: 0 };
         const dayHours = today.day || 0;
         const nightHours = today.night || 0;
 
-        // Считаем общие часы за текущий месяц
         let totalDayHours = 0;
         let totalNightHours = 0;
         for (const dateKey in workData) {
@@ -59,21 +97,21 @@ export async function pushWidgetData({ workData, settings, isAtWork, currentAddr
         const hasHoursToday = dayHours > 0 || nightHours > 0;
         const shiftByTime = getShiftByTime();
 
+        const notesPreview = buildNotesPreview(notes, notesIcons);
+
         const payload = {
-            date: todayStr, // 🔧 теперь это «рабочий день», а не календарная дата
+            date: todayStr,
             dayHours: dayHours,
             nightHours: nightHours,
             totalDayHours: totalDayHours,
             totalNightHours: totalNightHours,
             totalEarnings: totalEarnings,
             hasHoursToday: hasHoursToday,
-            isAtWork: !!isAtWork,
             shiftByTime: shiftByTime,
-            address: currentAddress || '',
             widgetOpacity: settings.widgetOpacity || 80,
             dayRate: settings.dayRate,
             nightRate: settings.nightRate,
-            // 🔧 ДОБАВЛЕНО: timestamp — чтобы syncWorkDataFromWidget мог проверить актуальность
+            notesPreview: notesPreview,
             timestamp: now.getTime()
         };
 
@@ -126,7 +164,3 @@ export async function consumeWidgetCommands() {
         return [];
     }
 }
-
-// 🔧 УДАЛЕНО: локальная функция formatDate — больше не используется,
-// т.к. для «рабочего дня» используется getWorkdayStr из shift-logic.mjs.
-// (Раньше использовалась для todayStr = formatDate(now))
