@@ -33,15 +33,34 @@ class NotificationReceiver : BroadcastReceiver() {
             notificationManager.createNotificationChannel(channel)
         }
 
-        val launchIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)
-        val pendingIntent = if (launchIntent != null) {
-            PendingIntent.getActivity(
-                context, 0, launchIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-        } else null
+        // 🔧 Тап по уведомлению — открыть приложение сразу на заметке
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            action = Intent.ACTION_MAIN
+            addCategory(Intent.CATEGORY_LAUNCHER)
+            putExtra("open_note_date", dateStr)
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val openPending = PendingIntent.getActivity(
+            context, 0, openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
 
-        // 🔧 ИСПРАВЛЕНО: иконка в начале заголовка
+        // 🔧 Кнопка «Открыть» — то же самое
+        val openActionPending = PendingIntent.getActivity(
+            context, 1, openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        // 🔧 Кнопка «Удалить» — через NotificationActionReceiver
+        val deleteIntent = Intent(context, NotificationActionReceiver::class.java).apply {
+            action = NotificationActionReceiver.ACTION_DELETE
+            putExtra(NotificationActionReceiver.EXTRA_DATE, dateStr)
+        }
+        val deletePending = PendingIntent.getBroadcast(
+            context, 2, deleteIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
         val title = "$noteIcon Заметка на " + formatDate(dateStr)
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
@@ -51,7 +70,9 @@ class NotificationReceiver : BroadcastReceiver() {
             .setStyle(NotificationCompat.BigTextStyle().bigText(noteText))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
-            .setContentIntent(pendingIntent)
+            .setContentIntent(openPending)
+            .addAction(0, "Открыть", openActionPending)
+            .addAction(0, "Удалить", deletePending)
             .build()
 
         notificationManager.notify(NOTIFICATION_ID, notification)

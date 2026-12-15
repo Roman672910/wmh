@@ -27,7 +27,8 @@ let settings = {
 
 let workData = {};
 let notes = {};
-let notesIcons = {}; // 🔧 ДОБАВЛЕНО: { 'YYYY-MM-DD': '🎂' }
+let notesIcons = {};
+let notesRead = {}; // 🔧 ДОБАВЛЕНО: { 'YYYY-MM-DD': true }
 
 // 🔧 ДОБАВЛЕНО: список иконок (15 штук)
 const NOTE_ICONS = ['📝', '🎉', '🎂', '🤝', '💼', '🏖️', '🏥', '📚', '🎊', '❗', '💰', '🏋️', '🏠', '⏰', '📞'];
@@ -47,6 +48,7 @@ function cleanupOldNotes() {
         if (dateStr < todayStr) {
             delete notes[dateStr];
             delete notesIcons[dateStr];
+            delete notesRead[dateStr];
             changed = true;
             cancelNoteNotification(dateStr);
         }
@@ -55,6 +57,7 @@ function cleanupOldNotes() {
     if (changed) {
         localStorage.setItem('mwh_notes', JSON.stringify(notes));
         localStorage.setItem('mwh_notes_icons', JSON.stringify(notesIcons));
+        localStorage.setItem('mwh_notes_read', JSON.stringify(notesRead));
     }
 
     return changed;
@@ -98,6 +101,9 @@ async function init() {
 
     const savedIcons = localStorage.getItem('mwh_notes_icons');
     if (savedIcons) notesIcons = JSON.parse(savedIcons);
+
+    const savedRead = localStorage.getItem('mwh_notes_read');
+    if (savedRead) notesRead = JSON.parse(savedRead);
 
     cleanupOldNotes();
 
@@ -226,7 +232,7 @@ async function syncWorkDataFromWidget() {
 
         const json = JSON.parse(raw);
         const workdayStr = getWorkdayStr();
-        if (json.date !== workdayStr) return;
+        if (json.workday !== workdayStr) return;
 
         if (json.timestamp) {
             const payloadWorkday = getWorkdayStr(new Date(json.timestamp));
@@ -269,12 +275,52 @@ function pushToWidget() {
         workData,
         settings,
         notes,
-        notesIcons
+        notesIcons,
+        notesRead
     });
 }
 
+// 🔧 ДОБАВЛЕНО: обработка pending_note_action (кнопка «Удалить» в уведомлении)
+async function processPendingNoteAction() {
+    if (!window.Capacitor || !window.Capacitor.Plugins.WidgetBridgePlugin) return;
+    try {
+        const result = await window.Capacitor.Plugins.WidgetBridgePlugin.getItem({
+            group: 'mwh_widget',
+            key: 'pending_note_action'
+        });
+        const raw = result && result.results ? result.results : '';
+        if (!raw) return;
+
+        await window.Capacitor.Plugins.WidgetBridgePlugin.removeItem({
+            group: 'mwh_widget',
+            key: 'pending_note_action'
+        });
+
+        const parts = raw.split(':');
+        const action = parts[0];
+        const dateStr = parts[1];
+        if (!dateStr) return;
+
+        if (action === 'delete') {
+            delete notes[dateStr];
+            delete notesIcons[dateStr];
+            delete notesRead[dateStr];
+            cancelNoteNotification(dateStr);
+            localStorage.setItem('mwh_notes', JSON.stringify(notes));
+            localStorage.setItem('mwh_notes_icons', JSON.stringify(notesIcons));
+            localStorage.setItem('mwh_notes_read', JSON.stringify(notesRead));
+            renderCalendar();
+            pushToWidget();
+        }
+    } catch (e) {
+        console.warn('processPendingNoteAction error:', e);
+    }
+}
 // --- ОБРАБОТКА КОМАНД ОТ ВИДЖЕТА ---
 async function processWidgetCommands() {
+    // 🔧 ДОБАВЛЕНО: обработка pending_note_action (кнопка «Удалить» в уведомлении)
+    await processPendingNoteAction();
+
     const commands = await consumeWidgetCommands();
     if (!commands || commands.length === 0) return;
 
@@ -301,6 +347,13 @@ function openNoteView(dateStr) {
     if (!note) return;
 
     noteDateStr = dateStr;
+    // 🔧 ДОБАВЛЕНО: открыл заметку → прочитано
+    if (!notesRead[dateStr]) {
+        notesRead[dateStr] = true;
+        localStorage.setItem('mwh_notes_read', JSON.stringify(notesRead));
+        renderCalendar();
+        pushToWidget();
+    }
     const icon = notesIcons[dateStr] || DEFAULT_NOTE_ICON;
     document.getElementById('note-view-icon').textContent = icon;
     document.getElementById('note-view-date').textContent = formatDateDisplay(dateStr);
@@ -508,6 +561,9 @@ function renderCalendar() {
             noteIcon.className = 'note-icon';
             // 🔧 ИСПРАВЛЕНО: эмодзи вместо SVG-блокнота
             noteIcon.textContent = notesIcons[dateStr] || DEFAULT_NOTE_ICON;
+            if (notesRead[dateStr]) {
+                noteIcon.classList.add('read');
+            }
             noteIcon.style.background = 'none';
             noteIcon.style.webkitMaskImage = 'none';
             noteIcon.style.maskImage = 'none';
@@ -697,6 +753,7 @@ function clearAllData() {
         localStorage.removeItem('mwh_data');
         localStorage.removeItem('mwh_notes');
         localStorage.removeItem('mwh_notes_icons');
+        localStorage.removeItem('mwh_notes_read');
         closeSettings();
         renderCalendar();
         pushToWidget();

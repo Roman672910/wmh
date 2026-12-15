@@ -80,6 +80,7 @@ class WorkWidgetProvider : AppWidgetProvider() {
         try {
             val json = JSONObject(raw)
             val shiftByTime = if (isNightNow()) "night" else "day"
+            val workday = json.optString("workday", "")
             var dayHours = json.optDouble("dayHours", 0.0)
             var nightHours = json.optDouble("nightHours", 0.0)
 
@@ -155,7 +156,8 @@ class WorkWidgetProvider : AppWidgetProvider() {
                         val color = note.optString("color", "#888888")
                         val noteDate = note.optString("date", "")
                         val icon = note.optString("icon", "📝")
-                        notes.add(NoteItem(day, isToday, color, noteDate, icon))
+                        val isRead = note.optBoolean("isRead", false)
+                        notes.add(NoteItem(day, isToday, color, noteDate, icon, isRead))
                     }
                 }
             } catch (e: Exception) {}
@@ -197,7 +199,7 @@ class WorkWidgetProvider : AppWidgetProvider() {
                 // 🔧 ИСПРАВЛЕНО: icon вместо 📝
                 views.setTextViewText(viewId, "${n.icon} ${n.day}")
                 views.setTextViewTextSize(viewId, android.util.TypedValue.COMPLEX_UNIT_SP, if (n.isToday) 14f else 13f)
-                views.setTextColor(viewId, Color.parseColor(n.color))
+                views.setTextColor(viewId, if (n.isRead) Color.parseColor("#555555") else Color.parseColor(n.color))
                 views.setViewVisibility(viewId, View.VISIBLE)
 
                 if (n.date.isNotEmpty()) {
@@ -244,5 +246,5 @@ class WorkWidgetProvider : AppWidgetProvider() {
         appWidgetManager.updateAppWidget(appWidgetId, views)
     }
 
-    data class NoteItem(val day: Int, val isToday: Boolean, val color: String, val date: String, val icon: String)
+    data class NoteItem(val day: Int, val isToday: Boolean, val color: String, val date: String, val icon: String, val isRead: Boolean)
 }

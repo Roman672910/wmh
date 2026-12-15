@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
@@ -46,6 +46,11 @@
         <!-- 🔧 ДОБАВЛЕНО: Receiver для уведомлений по заметкам -->
         <receiver
             android:name=".NotificationReceiver"
+            android:exported="false" />
+
+        <!-- 🔧 ДОБАВЛЕНО: Receiver для кнопки «Удалить» в уведомлении -->
+        <receiver
+            android:name=".NotificationActionReceiver"
             android:exported="false" />
 
         <provider

@@ -23,8 +23,7 @@ async function ensureWidgetsRegistered() {
     }
 }
 
-// 🔧 ДОБАВЛЕНО: icon в каждой заметке (для виджета)
-function buildNotesPreview(notes, notesIcons) {
+function buildNotesPreview(notes, notesIcons, notesRead) {
     const result = [];
     const todayStr = getWorkdayStr();
 
@@ -35,7 +34,8 @@ function buildNotesPreview(notes, notesIcons) {
             isToday: true,
             color: '#4caf50',
             date: todayStr,
-            icon: (notesIcons && notesIcons[todayStr]) || '📝'
+            icon: (notesIcons && notesIcons[todayStr]) || '📝',
+            isRead: !!(notesRead && notesRead[todayStr])
         });
     }
 
@@ -50,7 +50,7 @@ function buildNotesPreview(notes, notesIcons) {
             const y = d.getFullYear();
             const m = String(d.getMonth() + 1).padStart(2, '0');
             const day = String(d.getDate()).padStart(2, '0');
-            const dateStr = `${y}-${m}-${day}`;
+            const dateStr = y + '-' + m + '-' + day;
 
             if (notes && notes[dateStr]) {
                 result.push({
@@ -58,7 +58,8 @@ function buildNotesPreview(notes, notesIcons) {
                     isToday: false,
                     color: '#888888',
                     date: dateStr,
-                    icon: (notesIcons && notesIcons[dateStr]) || '📝'
+                    icon: (notesIcons && notesIcons[dateStr]) || '📝',
+                    isRead: !!(notesRead && notesRead[dateStr])
                 });
             }
         }
@@ -67,7 +68,7 @@ function buildNotesPreview(notes, notesIcons) {
     return result;
 }
 
-export async function pushWidgetData({ workData, settings, notes, notesIcons }) {
+export async function pushWidgetData({ workData, settings, notes, notesIcons, notesRead }) {
     if (!WidgetBridge) {
         console.log('[WidgetBridge] Плагин недоступен (браузер).');
         return;
@@ -78,6 +79,7 @@ export async function pushWidgetData({ workData, settings, notes, notesIcons }) 
 
         const now = new Date();
         const todayStr = getWorkdayStr(now);
+        const calendarDateStr = formatDate(now);
         const monthPrefix = todayStr.substring(0, 7);
 
         const today = workData[todayStr] || { day: 0, night: 0 };
@@ -97,10 +99,11 @@ export async function pushWidgetData({ workData, settings, notes, notesIcons }) 
         const hasHoursToday = dayHours > 0 || nightHours > 0;
         const shiftByTime = getShiftByTime();
 
-        const notesPreview = buildNotesPreview(notes, notesIcons);
+        const notesPreview = buildNotesPreview(notes, notesIcons, notesRead);
 
         const payload = {
-            date: todayStr,
+            date: calendarDateStr,
+            workday: todayStr,
             dayHours: dayHours,
             nightHours: nightHours,
             totalDayHours: totalDayHours,
@@ -120,6 +123,16 @@ export async function pushWidgetData({ workData, settings, notes, notesIcons }) 
             key: WIDGET_KEY,
             value: JSON.stringify(payload)
         });
+
+        try {
+            await WidgetBridge.setItem({
+                group: GROUP,
+                key: 'notes_all',
+                value: JSON.stringify(notes || {})
+            });
+        } catch (e) {
+            console.warn('[WidgetBridge] notes_all setItem error:', e);
+        }
 
         try {
             await WidgetBridge.reloadAllTimelines();
@@ -163,4 +176,11 @@ export async function consumeWidgetCommands() {
         console.error('[WidgetBridge] Ошибка чтения команд:', e);
         return [];
     }
+}
+
+function formatDate(date) {
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, '0');
+    const d = String(date.getDate()).padStart(2, '0');
+    return y + '-' + m + '-' + d;
 }

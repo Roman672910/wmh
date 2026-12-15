@@ -349,3 +349,7 @@ input, textarea, select {
     background-color: var(--accent-color);
     border-color: var(--accent-color);
 }
+/* 🔧 ДОБАВЛЕНО: прочитанная заметка — тусклая */
+.day-cell .note-icon.read {
+    opacity: 0.4;
+}
