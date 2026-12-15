@@ -1,5 +1,6 @@
 // --- МОСТ ДЛЯ ПЕРЕДАЧИ ДАННЫХ ВИДЖЕТУ ---
-import { getShiftByTime } from './shift-logic.mjs';
+// 🔧 ИСПРАВЛЕНО: импортируем getWorkdayStr для расчёта «рабочего дня»
+import { getShiftByTime, getWorkdayStr } from './shift-logic.mjs';
 
 const WidgetBridge = (typeof window !== 'undefined' && window.Capacitor && window.Capacitor.Plugins)
     ? window.Capacitor.Plugins.WidgetBridgePlugin
@@ -33,7 +34,11 @@ export async function pushWidgetData({ workData, settings, isAtWork, currentAddr
         await ensureWidgetsRegistered();
 
         const now = new Date();
-        const todayStr = formatDate(now);
+        // 🔧 ИСПРАВЛЕНО: было formatDate(now) — календарная дата.
+        // Теперь getWorkdayStr(now) — «рабочий день» (до 09:00 = вчера).
+        // Это нужно, чтобы виджет показывал часы именно за текущий рабочий день,
+        // а не за новую календарную дату после полуночи.
+        const todayStr = getWorkdayStr(now);
         const monthPrefix = todayStr.substring(0, 7); // "YYYY-MM"
 
         const today = workData[todayStr] || { day: 0, night: 0 };
@@ -55,7 +60,7 @@ export async function pushWidgetData({ workData, settings, isAtWork, currentAddr
         const shiftByTime = getShiftByTime();
 
         const payload = {
-            date: todayStr,
+            date: todayStr, // 🔧 теперь это «рабочий день», а не календарная дата
             dayHours: dayHours,
             nightHours: nightHours,
             totalDayHours: totalDayHours,
@@ -67,7 +72,9 @@ export async function pushWidgetData({ workData, settings, isAtWork, currentAddr
             address: currentAddress || '',
             widgetOpacity: settings.widgetOpacity || 80,
             dayRate: settings.dayRate,
-            nightRate: settings.nightRate
+            nightRate: settings.nightRate,
+            // 🔧 ДОБАВЛЕНО: timestamp — чтобы syncWorkDataFromWidget мог проверить актуальность
+            timestamp: now.getTime()
         };
 
         await WidgetBridge.setItem({
@@ -120,9 +127,6 @@ export async function consumeWidgetCommands() {
     }
 }
 
-function formatDate(date) {
-    const y = date.getFullYear();
-    const m = String(date.getMonth() + 1).padStart(2, '0');
-    const d = String(date.getDate()).padStart(2, '0');
-    return `${y}-${m}-${d}`;
-}
+// 🔧 УДАЛЕНО: локальная функция formatDate — больше не используется,
+// т.к. для «рабочего дня» используется getWorkdayStr из shift-logic.mjs.
+// (Раньше использовалась для todayStr = formatDate(now))

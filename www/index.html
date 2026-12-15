@@ -191,9 +191,9 @@
 
                     <button class="btn-save" id="btn-set-geo" style="width: 100%; margin-bottom: 10px;">Выбрать на
                         карте</button>
-                        <button class="btn-cancel" id="btn-check-distance" style="width: 100%; margin-bottom: 5px;">
-    Проверить расстояние до работы
-</button>
+                    <button class="btn-cancel" id="btn-check-distance" style="width: 100%; margin-bottom: 5px;">
+                        Проверить расстояние до работы
+                    </button>
 
                     <div id="address-history" style="display: none; margin-bottom: 10px;">
                         <label
@@ -202,17 +202,20 @@
                         <div id="history-list" style="display: flex; flex-direction: column; gap: 5px;"></div>
                     </div>
 
+                    <!-- 🔧 ИСПРАВЛЕНО: было value="100" при подписи "250 м" — теперь value="250" -->
                     <label
                         style="font-size: 0.8rem; color: var(--text-muted); margin-bottom: 5px; display: block;">Радиус:</label>
                     <div style="display: flex; gap: 10px; margin-bottom: 10px;">
                         <label style="display: flex; align-items: center; gap: 5px; font-size: 0.9rem;">
-                            <input type="radio" name="radius" value="100" checked> 250 м
+                            <input type="radio" name="radius" value="250" checked> 250 м
                         </label>
                         <label style="display: flex; align-items: center; gap: 5px; font-size: 0.9rem;">
                             <input type="radio" name="radius" value="500"> 500 м
                         </label>
                     </div>
+                    <!-- 🔧 КОНЕЦ ИСПРАВЛЕНИЯ -->
                 </div>
+
                 <!-- Блок: Напоминания -->
                 <div class="settings-section">
                     <h3>4. Напоминания</h3>
@@ -225,7 +228,6 @@
                         <input type="time" id="remind2-time" value="02:00">
                     </div>
                 </div>
-
 
                 <div class="settings-section">
                     <h3>5. Очистка данных</h3>

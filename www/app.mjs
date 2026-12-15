@@ -1,5 +1,6 @@
 // --- ИМПОРТЫ ---
-import { getShiftByTime } from './shift-logic.mjs';
+// 🔧 ИСПРАВЛЕНО: добавлен импорт getWorkdayStr для логики «рабочего дня»
+import { getShiftByTime, getWorkdayStr } from './shift-logic.mjs';
 import { pushWidgetData, consumeWidgetCommands } from './widget-bridge.mjs';
 
 // --- ПЛАГИНЫ ---
@@ -88,13 +89,13 @@ async function init() {
     document.getElementById('btn-settings-close').addEventListener('click', closeSettings);
     document.getElementById('btn-settings-save').addEventListener('click', saveSettings);
     document.getElementById('btn-clear-all').addEventListener('click', clearAllData);
-    
+
     document.getElementById('btn-set-geo').addEventListener('click', openMapModal);
     document.getElementById('btn-close-map').addEventListener('click', closeMapModal);
     document.getElementById('btn-map-cancel').addEventListener('click', closeMapModal);
     document.getElementById('btn-map-save').addEventListener('click', saveMapLocation);
     document.getElementById('btn-map-search').addEventListener('click', searchAddress);
-    
+
     document.getElementById('btn-request-permissions').addEventListener('click', checkAndRequestPermissions);
     document.getElementById('btn-close-permissions').addEventListener('click', () => {
         document.getElementById('permissions-modal').classList.add('hidden');
@@ -199,23 +200,38 @@ async function syncWorkDataFromWidget() {
         if (!raw) return;
 
         const json = JSON.parse(raw);
-        const todayStr = formatDate(new Date());
-        if (json.date !== todayStr) return;
+
+        // 🔧 ИСПРАВЛЕНО: было todayStr = formatDate(new Date()) — календарная дата.
+        // Теперь getWorkdayStr() — «рабочий день» (до 09:00 = вчера).
+        // Это нужно, чтобы синхронизация из виджета в 00:30 применялась к вчерашнему дню,
+        // а не к новой календарной дате.
+        const workdayStr = getWorkdayStr();
+
+        // 🔧 ИСПРАВЛЕНО: сравниваем json.date с рабочим днём.
+        // Плюс — если в payload есть timestamp, проверяем, что он попадает
+        // в тот же рабочий день (защита от устаревших данных, если приложение
+        // не открывалось несколько дней).
+        if (json.date !== workdayStr) return;
+
+        if (json.timestamp) {
+            const payloadWorkday = getWorkdayStr(new Date(json.timestamp));
+            if (payloadWorkday !== workdayStr) return;
+        }
 
         const dayHours = json.dayHours || 0;
         const nightHours = json.nightHours || 0;
         if (dayHours === 0 && nightHours === 0) return;
 
-        if (!workData[todayStr]) workData[todayStr] = { day: 0, night: 0 };
+        if (!workData[workdayStr]) workData[workdayStr] = { day: 0, night: 0 };
 
         let changed = false;
 
-        if (workData[todayStr].day === 0 && dayHours > 0) {
-            workData[todayStr].day = dayHours;
+        if (workData[workdayStr].day === 0 && dayHours > 0) {
+            workData[workdayStr].day = dayHours;
             changed = true;
         }
-        if (workData[todayStr].night === 0 && nightHours > 0) {
-            workData[todayStr].night = nightHours;
+        if (workData[workdayStr].night === 0 && nightHours > 0) {
+            workData[workdayStr].night = nightHours;
             changed = true;
         }
 
@@ -266,7 +282,11 @@ async function processWidgetCommands() {
     const commands = await consumeWidgetCommands();
     if (!commands || commands.length === 0) return;
 
-    const todayStr = formatDate(new Date());
+    // 🔧 ИСПРАВЛЕНО: было todayStr = formatDate(new Date()) — календарная дата.
+    // Теперь getWorkdayStr() — «рабочий день» (до 09:00 = вчера).
+    // Это ключевой кейс: в 00:30 команда +12 от виджета должна уйти
+    // на вчерашний рабочий день (продолжение ночной смены), а не на новую дату.
+    const todayStr = getWorkdayStr();
 
     for (const cmd of commands) {
         if (cmd === '+12') {
@@ -345,12 +365,12 @@ function formatDateDisplay(dateStr) {
 async function quickShift(mode) {
     if (!selectedDateStr) return;
     if (!workData[selectedDateStr]) workData[selectedDateStr] = { day: 0, night: 0 };
-    
+
     if (mode === 'day') workData[selectedDateStr].day = 12;
     else workData[selectedDateStr].night = 12;
 
     localStorage.setItem('mwh_data', JSON.stringify(workData));
-    
+
     closeShiftModal();
     renderCalendar();
     pushToWidget();
@@ -372,22 +392,22 @@ function handleSwipe() {
 function renderAddressHistory() {
     const container = document.getElementById('address-history');
     const list = document.getElementById('history-list');
-    
+
     if (!settings.addressHistory || settings.addressHistory.length === 0) {
         container.style.display = 'none';
         return;
     }
-    
+
     container.style.display = 'block';
     list.innerHTML = '';
-    
+
     settings.addressHistory.forEach(addr => {
         const btn = document.createElement('button');
         btn.className = 'btn-cancel';
         btn.style.cssText = 'text-align: left; font-size: 0.75rem; padding: 8px; width: 100%; text-overflow: ellipsis; overflow: hidden; white-space: nowrap;';
         btn.textContent = addr;
         btn.title = addr;
-        
+
         btn.addEventListener('click', async () => {
             const coords = await getCoordsFromAddress(addr);
             if (coords) {
@@ -402,7 +422,7 @@ function renderAddressHistory() {
                 alert('Не удалось найти координаты.');
             }
         });
-        
+
         list.appendChild(btn);
     });
 }
@@ -475,7 +495,7 @@ function openShiftModal(dateStr, mode) {
     selectedDateStr = dateStr;
     const data = workData[dateStr] || { day: 0, night: 0 };
     const val = mode === 'day' ? data.day : data.night;
-    
+
     if (mode === 'day') {
         document.getElementById('input-day-hours').value = val > 0 ? val : '';
         document.getElementById('day-modal').classList.remove('hidden');
@@ -494,7 +514,7 @@ function closeShiftModal() {
 async function saveShift(mode) {
     if (!selectedDateStr) return;
     const val = parseFloat(document.getElementById(mode === 'day' ? 'input-day-hours' : 'input-night-hours').value) || 0;
-    
+
     if (!workData[selectedDateStr]) workData[selectedDateStr] = { day: 0, night: 0 };
     if (mode === 'day') workData[selectedDateStr].day = val;
     else workData[selectedDateStr].night = val;
@@ -502,7 +522,7 @@ async function saveShift(mode) {
     if (workData[selectedDateStr].day === 0 && workData[selectedDateStr].night === 0) delete workData[selectedDateStr];
 
     localStorage.setItem('mwh_data', JSON.stringify(workData));
-    
+
     closeShiftModal();
     renderCalendar();
     pushToWidget();
@@ -510,14 +530,14 @@ async function saveShift(mode) {
 
 async function clearShift(mode) {
     if (!selectedDateStr || !workData[selectedDateStr]) return;
-    
+
     if (mode === 'day') workData[selectedDateStr].day = 0;
     else workData[selectedDateStr].night = 0;
 
     if (workData[selectedDateStr].day === 0 && workData[selectedDateStr].night === 0) delete workData[selectedDateStr];
 
     localStorage.setItem('mwh_data', JSON.stringify(workData));
-    
+
     closeShiftModal();
     renderCalendar();
     pushToWidget();
@@ -539,13 +559,13 @@ function renderCalendar() {
     const prevMonthDays = new Date(year, month, 0).getDate();
     const today = new Date();
     const todayStr = formatDate(today);
-    
+
     let totalDayHours = 0, totalNightHours = 0;
 
     for (let i = 0; i < 42; i++) {
         const cell = document.createElement('div');
         cell.className = 'day-cell';
-        
+
         let dayNum, cellMonth, cellYear, isCurrentMonth = false;
 
         if (i < offset) {
@@ -585,7 +605,7 @@ function renderCalendar() {
         if (workData[dateStr]) {
             const d = workData[dateStr].day || 0;
             const n = workData[dateStr].night || 0;
-            
+
             if (d > 0) { cell.classList.add('has-day'); cell.querySelector('.day-hours').textContent = `${d}ч`; }
             if (n > 0) { cell.classList.add('has-night'); cell.querySelector('.night-hours').textContent = `${n}ч`; }
 
@@ -646,17 +666,17 @@ function renderCalendar() {
 function updateBottomPanel(totalDay, totalNight) {
     document.getElementById('total-day').textContent = `${totalDay} ч`;
     document.getElementById('total-night').textContent = `${totalNight} ч`;
-    
+
     const totalEarnings = (totalDay * settings.dayRate) + (totalNight * settings.nightRate);
     const totalHours = totalDay + totalNight;
     const avgEarnings = totalHours > 0 ? (totalEarnings / totalHours) : 0;
 
     const earningsEl = document.getElementById('total-earnings');
     const avgEl = document.getElementById('avg-earnings');
-    
+
     earningsEl.textContent = formatMoney(totalEarnings);
     avgEl.textContent = formatMoney(avgEarnings);
-    
+
     earningsEl.classList.add('updating');
     avgEl.classList.add('updating');
     setTimeout(() => { earningsEl.classList.remove('updating'); avgEl.classList.remove('updating'); }, 300);
@@ -752,7 +772,7 @@ function saveSettings() {
     renderCalendar();
     pushToWidget();
     scheduleReminders();
-    
+
     if (settings.workLat && settings.workLon) setupGeofencing();
 }
 
